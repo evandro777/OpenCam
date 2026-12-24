@@ -3,7 +3,7 @@ description: "Live view, PTZ and SD-card recordings for IP cameras (RTSP / ONVIF
 publish_to: 'none'
 
 # build-name is the Android versionName, build-number its versionCode.
-version: 1.0.4+5
+version: 1.1.0+6
 
 environment:
   sdk: ^3.13.7

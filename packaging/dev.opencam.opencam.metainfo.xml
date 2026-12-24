@@ -15,6 +15,11 @@
     <launchable type="desktop-id">dev.opencam.opencam.desktop</launchable>
     <content_rating type="oars-1.1"/>
     <releases>
+        <release version="1.1.0" date="2026-12-24">
+            <description>
+                <p>Update the Android build tooling and CI release signing.</p>
+            </description>
+        </release>
         <release version="1.0.4" date="2026-11-09">
             <description>
                 <p>Add SD-card recordings, motion alerts and tap-to-play grid</p>
