@@ -45,11 +45,19 @@ jobs:
           OPENCAM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           OPENCAM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            if [ "$GITHUB_REF_TYPE" = "tag" ]; then echo "tag build without the ANDROID_KEYSTORE_B64 secret"; exit 1; fi
-            echo "no keystore secret: debug-signed build"; exit 0
+          if [ -z "$KEYSTORE_B64" ] && [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "No release keystore configured. Building a debug-signed APK."
+            exit 0
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          missing=()
+          [ -n "$KEYSTORE_B64" ] || missing+=(ANDROID_KEYSTORE_B64)
+          [ -n "$OPENCAM_KEYSTORE_PASSWORD" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
+          [ -n "$OPENCAM_KEY_ALIAS" ] || missing+=(ANDROID_KEY_ALIAS)
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::Missing Android signing secrets: ${missing[*]}. Add them under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           {
             echo "OPENCAM_KEYSTORE=$RUNNER_TEMP/release.jks"
             echo "OPENCAM_KEYSTORE_PASSWORD=$OPENCAM_KEYSTORE_PASSWORD"

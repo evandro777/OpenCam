@@ -26,8 +26,48 @@ Releases are Git tags. On a `vX.Y.Z` tag, CI builds the AppImage, the Flatpak an
     Tags fail without steps 1–2. Never deploy Pages from `master`: every deploy replaces the whole site, including the Flatpak repo.
 - AppImage updates: nothing to set up. The `.zsync` is built and attached to each release; `AppImageUpdate` reads the update info embedded in the file.
 - VirusTotal (optional, or delete `virustotal.yml`): Settings → Secrets and variables → Actions → secret `VIRUSTOTAL_API_KEY`.
-- Android signing: tag builds fail without a release keystore (plain pushes and fork PRs fall back to the debug key). One-off setup, outside the repo and outside Dropbox:
-    1. `keytool -genkeypair -v -keystore ~/.local/share/opencam-release.jks -alias opencam -keyalg RSA -keysize 4096 -validity 10000`
-    2. Secrets: `base64 -w0 ~/.local/share/opencam-release.jks | gh secret set ANDROID_KEYSTORE_B64`, then `gh secret set ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` (`opencam`). Use the same password you gave keytool; it is also the key password.
-    3. Back the keystore up in a password manager. Losing it means users must uninstall to update, like a changed key.
-  Installs of earlier debug-signed APKs need one uninstall (which removes the saved cameras) before the first release-signed one installs.
+
+### Android
+
+Tag builds require a release key. Branch and pull request builds without a release key use debug signing.
+
+1. For your first signed release, create a keystore outside the repository and Dropbox. Run this with the JDK's `keytool` and enter a strong password when prompted.
+
+    ```sh
+    mkdir -p "$HOME/.local/share"
+    keytool -genkeypair -storetype PKCS12 \
+      -keystore "$HOME/.local/share/opencam-release.jks" \
+      -alias opencam -keyalg RSA -keysize 4096 -validity 10000 \
+      -dname "CN=OpenCam"
+    ```
+
+2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret** and add these three secrets.
+
+    | Name                        | Value                                                                                                                        |
+    |-----------------------------|------------------------------------------------------------------------------------------------------------------------------|
+    | `ANDROID_KEYSTORE_B64`      | Copy the output of `base64 -w0 "$HOME/.local/share/opencam-release.jks"`. Omit any trailing shell prompt marker such as `%`. |
+    | `ANDROID_KEYSTORE_PASSWORD` | The password you entered in `keytool`. OpenCam uses it for both the keystore and the key.                                    |
+    | `ANDROID_KEY_ALIAS`         | `opencam`, or the alias in your existing keystore.                                                                           |
+
+3. Back up the keystore file, password and alias in a password manager. Keep the keystore and its base64 contents out of Git.
+
+If the tag build failed because the secrets were missing, rerun the failed Android workflow after adding them. To switch an existing debug install to a release-signed APK, uninstall the debug build first. Uninstalling removes saved cameras.
+
+#### Publish to Google Play
+
+1. Create OpenCam in [Google Play Console](https://play.google.com/console/). Its package name is `dev.opencam.opencam`. When setting up **Play App Signing**, choose **Change app signing key** and follow the prompts to provide the OpenCam release key. This keeps the signing key consistent across the GitHub APK and Google Play installs. For the one-keystore setup, use that same key to sign uploads. If you've already registered a separate Play upload key, use it for the bundle below. [Android signing guide](https://developer.android.com/studio/publish/app-signing#app-signing-google-play)
+2. Check out the version you want to publish and make sure its Android version code (the number after `+` in `pubspec.yaml`) is higher than previous uploads. From the repo root, run the following in Bash. Adjust the path and alias if you're using an existing keystore. The password prompt hides input, and the subshell keeps the signing variables scoped to the build.
+
+    ```bash
+    (
+      set -e
+      export OPENCAM_KEYSTORE="$HOME/.local/share/opencam-release.jks"
+      export OPENCAM_KEY_ALIAS=opencam
+      read -rs -p "Keystore password: " OPENCAM_KEYSTORE_PASSWORD
+      printf '\n'
+      export OPENCAM_KEYSTORE_PASSWORD
+      flutter build appbundle --release
+    )
+    ```
+
+3. In Play Console, create an internal testing release and upload the generated `.aab` from `build/app/outputs/bundle/release/`. Test the Play install before promoting the release. [Flutter Android release guide](https://docs.flutter.dev/deployment/android#build-an-app-bundle)
