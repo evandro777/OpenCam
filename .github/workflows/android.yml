@@ -37,6 +37,8 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Install Android SDK Platform 37
+        run: sdkmanager 'platforms;android-37'
       # Release key from secrets (RELEASING.md). Without them (fork PRs, plain
       # master pushes) the APK is debug-signed; a tag must never ship that.
       - name: Release keystore

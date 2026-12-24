@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "dev.opencam.opencam"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications requires Android API 37 or newer.
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
