@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart' show VideoParams;
 import 'package:media_kit_video/media_kit_video.dart';
 
 import 'alerts_page.dart';
@@ -423,8 +424,8 @@ class _Loading extends StatelessWidget {
   );
 }
 
-/// "HD" / "SD" from the height of the stream playing right now (a stacked
-/// two-lens picture counts per lens). Hidden until the first frame size is known.
+/// "HD" / "SD" from the decoded dimensions (a stacked two-lens picture counts
+/// per lens). A narrow SD frame like 640×720 can still be 720 pixels tall.
 class _QualityBadge extends StatelessWidget {
   const _QualityBadge(this.s);
   final CamSession s;
@@ -432,13 +433,14 @@ class _QualityBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<VideoController>(
     valueListenable: s.ctl,
-    builder: (_, c, _) => StreamBuilder<int?>(
+    builder: (_, c, _) => StreamBuilder<VideoParams>(
       key: ValueKey(c),
-      initialData: c.player.state.height,
-      stream: c.player.stream.height,
+      initialData: c.player.state.videoParams,
+      stream: c.player.stream.videoParams,
       builder: (_, snap) {
-        var h = snap.data ?? 0;
-        if (h == 0) return const SizedBox.shrink();
+        final w = snap.data?.w ?? 0;
+        var h = snap.data?.h ?? 0;
+        if (w <= 0 || h <= 0) return const SizedBox.shrink();
         if (s.cam.split) h ~/= 2;
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -447,7 +449,7 @@ class _QualityBadge extends StatelessWidget {
             borderRadius: BorderRadius.circular(4),
           ),
           child: Text(
-            h >= 720 ? 'HD' : 'SD',
+            w >= 720 && h >= 720 ? 'HD' : 'SD',
             style: const TextStyle(
               color: Colors.white,
               fontSize: 12,
