@@ -4,10 +4,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-// Keep the legacy Material widgets while media_kit_video still uses them.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 

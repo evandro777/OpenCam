@@ -1,6 +1,4 @@
-// Keep the legacy Material widgets while media_kit_video still uses them.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'grid_page.dart';
@@ -34,5 +32,15 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   await initNotifications();
-  runApp(MaterialApp(theme: _theme(), home: const GridPage()));
+  runApp(
+    MaterialApp(
+      theme: _theme(),
+      builder: (context, child) {
+        // media_kit_video still reads the legacy Material theme and localizations.
+        // ignore: deprecated_member_use
+        return MaterialUiCompatibilityBridge(child: child!);
+      },
+      home: const GridPage(),
+    ),
+  );
 }
