@@ -1,3 +1,5 @@
+// Keep the legacy Material widgets while media_kit_video still uses them.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
