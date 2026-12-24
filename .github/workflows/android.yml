@@ -35,10 +35,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.4'
           cache: true
-      - run: flutter pub get
-      - name: Install Android SDK Platform 37
-        run: sdkmanager 'platforms;android-37'
       # Release key from secrets (RELEASING.md). Without them (fork PRs, plain
       # master pushes) the APK is debug-signed; a tag must never ship that.
       - name: Release keystore
@@ -59,13 +57,63 @@ jobs:
             echo "::error::Missing Android signing secrets: ${missing[*]}. Add them under Settings > Secrets and variables > Actions."
             exit 1
           fi
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          umask 077
+          keystore="$RUNNER_TEMP/release.jks"
+          if ! printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore"; then
+            echo '::error::ANDROID_KEYSTORE_B64 is invalid base64.'
+            exit 1
+          fi
+          if ! keytool -certreq -keystore "$keystore" -alias "$OPENCAM_KEY_ALIAS" \
+              -storepass:env OPENCAM_KEYSTORE_PASSWORD -keypass:env OPENCAM_KEYSTORE_PASSWORD \
+              >/dev/null 2>&1; then
+            echo '::error::Could not use the Android signing key. Check the keystore, alias, and password.'
+            exit 1
+          fi
           {
-            echo "OPENCAM_KEYSTORE=$RUNNER_TEMP/release.jks"
+            echo "OPENCAM_KEYSTORE=$keystore"
             echo "OPENCAM_KEYSTORE_PASSWORD=$OPENCAM_KEYSTORE_PASSWORD"
             echo "OPENCAM_KEY_ALIAS=$OPENCAM_KEY_ALIAS"
           } >> "$GITHUB_ENV"
-      - run: flutter build apk --release
+      - run: flutter pub get
+      - name: Install Android SDK Platform 37 and NDK
+        run: |
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK location is missing}}"
+          platforms="$sdk_root/platforms"
+          packages=()
+          if [ ! -f "$platforms/android-37/android.jar" ] && [ ! -f "$platforms/android-37.0/android.jar" ]; then
+            packages+=('platforms;android-37.0')
+          fi
+          # Matches flutter.ndkVersion in Flutter 3.50.4.
+          if [ ! -f "$sdk_root/ndk/28.2.13676358/source.properties" ]; then
+            packages+=('ndk;28.2.13676358')
+          fi
+          if [ "${#packages[@]}" -gt 0 ]; then
+            sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+            if ! "$sdkmanager" --sdk_root="$sdk_root" --install "${packages[@]}"; then
+              sleep 10
+              "$sdkmanager" --sdk_root="$sdk_root" --install "${packages[@]}"
+            fi
+          fi
+          # AGP and plugins using the integer compileSdk look for android-37.
+          if [ ! -f "$platforms/android-37/android.jar" ]; then
+            test -f "$platforms/android-37.0/android.jar"
+            ln -sT android-37.0 "$platforms/android-37"
+          fi
+          test -f "$sdk_root/ndk/28.2.13676358/source.properties"
+      - name: Build release APK
+        shell: bash
+        run: |
+          build_log="$RUNNER_TEMP/opencam-build.log"
+          if flutter build apk --release 2>&1 | tee "$build_log"; then
+            exit 0
+          fi
+          if ! grep -Eq 'A problem occurred (evaluating|configuring) project .*media_kit_libs_android_video|Execution failed for task .*media_kit_libs_android_video:downloadDependencies' "$build_log" ||
+             ! grep -Eq 'Downloading file from: .*libmpv-android-video-build|MD5 verification failed' "$build_log"; then
+            exit 1
+          fi
+          echo '::warning::Retrying the release build after a media_kit native dependency failure.'
+          sleep 10
+          flutter build apk --release
       - name: Name the APK
         run: |
           version="${GITHUB_REF_NAME#v}"
