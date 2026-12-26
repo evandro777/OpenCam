@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'camera.dart';
 import 'events.dart';
+import 'frame_progress.dart';
 import 'pixels.dart';
 import 'rtsp.dart';
 import 'watchdog.dart';
@@ -126,6 +127,10 @@ class CamSession {
   /// Videos to mount, bottom to top; two only while a [_swap] is in flight.
   late final views = ValueNotifier([controller]);
 
+  final _progress = Expando<FrameProgress>();
+  final _connections = Expando<Camera>();
+  int _reconnects = 0;
+
   final _subs = <StreamSubscription<dynamic>>[];
   int _gen = 0; // bumped by every (re)open: a pending _swap then gives up
 
@@ -133,6 +138,7 @@ class CamSession {
     for (final s in _subs) {
       s.cancel();
     }
+    _subs.clear();
     p.setVolume(muted ? 0 : 100);
     _subs
       ..add(p.stream.error.listen((_) => _dead = true))
@@ -141,14 +147,20 @@ class CamSession {
       // _armed ignores events still coming from the old stream.
       ..add(
         p.stream.position.listen((d) {
-          if (_armed && _viaPos && d > Duration.zero) _live();
+          if (_armed &&
+              _viaPos &&
+              d > Duration.zero &&
+              p.state.videoParams.dw != null &&
+              _progress[p]?.supported != true) {
+            _live();
+          }
         }),
       )
       // A decoder restart keeps the position ticking but unsets the video
       // params until its first new frame, so that is its signal.
       ..add(
         p.stream.videoParams.listen((v) {
-          if (_armed && v.dw is int) _live();
+          if (_armed && v.dw is int && _progress[p]?.supported != true) _live();
         }),
       );
   }
@@ -227,25 +239,53 @@ class CamSession {
   }
 
   Future<void> _open() async {
-    _gen++;
+    final gen = ++_gen;
     _armed = false;
     _viaPos = true;
     await _freeze();
-    if (_closed) return; // disposed while the frame was taken
+    if (_closed || _paused || gen != _gen) return;
     loading.value = true;
     _dead = false;
     _stale = 0;
     _lastPos = Duration.zero;
-    await _start(player);
+    final current = player;
+    await _start(current);
+    if (_closed || _paused || gen != _gen) return;
     _armed = true;
+    if (_progress[current]?.age != null ||
+        (_progress[current]?.supported != true &&
+            current.state.videoParams.dw != null)) {
+      _live();
+    }
   }
 
   /// Connect [p] to the current camera URL with the live-view options.
   Future<void> _start(Player p) async {
     final mpv = p.platform as NativePlayer;
+    final options = cam;
+    if (_progress[p] == null) {
+      final progress = _progress[p] = FrameProgress();
+      p.stream.log.where(isVideoFrameMarker).listen((_) {
+        if (_closed || _paused) return;
+        progress.mark();
+        if (_armed &&
+            (loading.value || _diagnosed) &&
+            identical(p, player) &&
+            views.value.length == 1) {
+          _live();
+        }
+      });
+      await enableFrameMarkers(mpv);
+    }
+    _progress[p]!.reset();
+    _connections[p] = options;
+    final androidUdp = Platform.isAndroid && options.udp;
+    await mpv.setProperty('hwdec', options.softwareDecode ? 'no' : 'auto-safe');
     await mpv.setProperty(
       'demuxer-lavf-o',
-      'rtsp_transport=${cam.udp ? 'udp' : 'tcp'}',
+      androidUdp
+          ? 'rtsp_transport=udp,buffer_size=1048576,reorder_queue_size=512,max_delay=500000'
+          : 'rtsp_transport=${options.udp ? 'udp' : 'tcp'}',
     );
     // Small buffers: live view only, no seeking back.
     await mpv.setProperty('cache', 'no');
@@ -253,9 +293,12 @@ class CamSession {
     await mpv.setProperty('demuxer-readahead-secs', '0');
     await mpv.setProperty('vd-lavc-skipframe', _saver ? 'nonkey' : 'default');
     // Software decode only: skip the deblocking filter on the small grid tile.
-    await mpv.setProperty('vd-lavc-skiploopfilter', cam.sd ? 'all' : 'default');
+    await mpv.setProperty(
+      'vd-lavc-skiploopfilter',
+      options.sd && !androidUdp ? 'all' : 'default',
+    );
     await mpv.setProperty('aid', muted ? 'no' : 'auto'); // skip audio decode
-    await p.open(Media(cam.url()));
+    await p.open(Media(options.url()));
   }
 
   /// Make-before-break: connect a second player in the background and switch
@@ -286,9 +329,13 @@ class CamSession {
     // media_kit's waitUntilFirstFrameRendered only means "size known", not a
     // drawn picture: wait for the first decoded frame, then let it reach the
     // mounted texture.
-    final decoded = p.stream.videoParams
-        .firstWhere((v) => v.dw is int)
-        .then((_) {}, onError: (_) {}); // disposed before a frame: timeout wins
+    final decoded = Future.any([
+      p.stream.log.firstWhere(isVideoFrameMarker).then((_) {}),
+      p.stream.videoParams.firstWhere((v) => v.dw != null).then((_) async {
+        // Give frame markers a chance to arrive on builds that support them.
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }),
+    ]); // disposed before a frame: timeout wins
     try {
       await _start(p);
       await decoded.timeout(const Duration(seconds: 10));
@@ -306,7 +353,7 @@ class CamSession {
       return;
     }
     _bind(p);
-    _armed = false;
+    _armed = true;
     _dead = false;
     _stale = 0;
     _fails = 0;
@@ -316,14 +363,22 @@ class CamSession {
     loading.value = false;
     views.value = [oldC, c]; // c on top
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      views.value = [c];
+      if (!_closed && identical(controller, c) && views.value.contains(oldC)) {
+        views.value = [
+          for (final view in views.value)
+            if (view != oldC) view,
+        ];
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     });
   }
 
   /// What mpv reports about the stream playing now; unknown values are left out.
   Future<List<(String, String)>> streamInfo() async {
-    final mpv = player.platform as NativePlayer;
+    final current = player;
+    final mpv = current.platform as NativePlayer;
+    final connection = _connections[current];
+    final age = _progress[current]?.age;
     Future<String> get(String k) async {
       try {
         return await mpv.getProperty(k);
@@ -336,12 +391,34 @@ class CamSession {
     final fps = await get('container-fps');
     final bps = int.tryParse(await get('video-bitrate'));
     final rate = await get('audio-params/samplerate');
+    final decoder = await get('hwdec-current');
     final rows = <(String, String)>[
+      (
+        'RTSP transport',
+        connection == null || _paused
+            ? 'Unavailable'
+            : connection.udp
+            ? 'UDP'
+            : 'TCP',
+      ),
+      ('Decoder setting', cam.softwareDecode ? 'Software' : 'Prefer hardware'),
+      (
+        'Last video frame',
+        age == null || _paused ? 'Unavailable' : '${age.inSeconds}s ago',
+      ),
+      ('Automatic reconnects', '$_reconnects'),
       ('Video codec', await get('video-codec')),
       ('Video size', w.isEmpty || h.isEmpty ? '' : '$w×$h'),
       ('Frame rate', fps.isEmpty ? '' : '$fps fps'),
       ('Video bitrate', bps == null ? '' : '${bps ~/ 1000} kbps'),
-      ('Hardware decode', await get('hwdec-current')),
+      (
+        'Active decoder',
+        switch (decoder) {
+          '' => 'Unavailable',
+          'no' => 'Software',
+          _ => decoder,
+        },
+      ),
       ('Audio codec', await get('audio-codec-name')),
       ('Audio rate', rate.isEmpty ? '' : '$rate Hz'),
       ('Dropped frames', await get('decoder-frame-drop-count')),
@@ -357,8 +434,12 @@ class CamSession {
   void _tick(Timer _) {
     if (_paused) return;
     final pos = player.state.position;
+    final positionMoved =
+        pos != _lastPos && player.state.videoParams.dw != null;
     final r = watchStep((
-      moved: pos != _lastPos,
+      moved:
+          _progress[player]?.takeProgress(positionMoved: positionMoved) ??
+          positionMoved,
       stale: _stale,
       skip: _skip,
       fails: _fails,
@@ -385,8 +466,10 @@ class CamSession {
         // remember it.
         cam = cam.copyWith(xm: false);
         onAutoChange?.call();
+        _reconnects++;
         _open();
       case WatchAct.reopen:
+        _reconnects++;
         _open();
     }
   }
@@ -487,14 +570,18 @@ class CamSession {
     if (_paused) return; // the next _open() reads the current mode
     _armed = false;
     _viaPos = false;
+    final gen = _gen;
     await _freeze();
+    if (_closed || _paused || gen != _gen) return;
     loading.value = true;
     _stale = 0;
     final mpv = player.platform as NativePlayer;
     await mpv.setProperty('vd-lavc-skipframe', _saver ? 'nonkey' : 'default');
     await mpv.setProperty('vid', 'no');
-    await mpv.setProperty('vid', 'auto');
+    if (_closed || _paused || gen != _gen) return;
+    _progress[player]?.reset();
     _armed = true;
+    await mpv.setProperty('vid', 'auto');
   }
 
   void setMuted(bool m) {
@@ -506,6 +593,7 @@ class CamSession {
   Future<void> pause() async {
     if (_paused) return;
     _paused = true;
+    _progress[player]?.reset();
     _gen++; // cancels a pending _swap
     _armed = false;
     await _freeze();

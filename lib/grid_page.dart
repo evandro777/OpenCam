@@ -178,15 +178,18 @@ class _GridPageState extends State<GridPage> with WidgetsBindingObserver {
   }
 
   /// Split and the PTZ options only change the UI; saver mode only restarts
-  /// the decoder; UDP / SD need a reconnect.
+  /// the decoder; UDP, SD, and software decoding need a reconnect.
   void _toggle(CamSession s, Camera next) {
     setState(() {
       if (next.split != s.cam.split ||
           (next.keyframes == s.cam.keyframes &&
               next.udp == s.cam.udp &&
+              next.softwareDecode == s.cam.softwareDecode &&
               next.sd == s.cam.sd)) {
         s.cam = next;
-      } else if (next.udp == s.cam.udp && next.sd == s.cam.sd) {
+      } else if (next.udp == s.cam.udp &&
+          next.softwareDecode == s.cam.softwareDecode &&
+          next.sd == s.cam.sd) {
         s.setKeyframes(next);
       } else {
         s.update(next);
@@ -487,10 +490,10 @@ Widget _opt(
   ),
 );
 
-/// The per-camera setup switches, one menu in fullscreen. Each says what it
-/// does in its own words, so no long-press on a tooltip is needed.
-Widget _optionsMenu(CamSession s, void Function(Camera) onChange) {
-  final c = s.cam;
+List<PopupMenuEntry<void>> _cameraOptions(
+  Camera c,
+  void Function(Camera) onChange,
+) {
   PopupMenuEntry<void> item(bool on, String title, String hint, Camera next) =>
       CheckedPopupMenuItem<void>(
         checked: on,
@@ -506,36 +509,81 @@ Widget _optionsMenu(CamSession s, void Function(Camera) onChange) {
           ],
         ),
       );
-  return PopupMenuButton<void>(
-    icon: const Icon(Icons.tune),
-    tooltip: 'Camera options',
-    itemBuilder: (_) => [
-      item(
-        c.keyframes,
-        'Saver mode',
-        'Shows only keyframes, much less CPU. Turn off if the picture stays black',
-        c.copyWith(keyframes: !c.keyframes),
+  return [
+    item(
+      c.keyframes,
+      'Saver mode',
+      'Shows only keyframes, much less CPU. Turn off if the picture stays black',
+      c.copyWith(keyframes: !c.keyframes),
+    ),
+    item(
+      c.split,
+      'Two lenses',
+      'Show a stacked two-lens picture as two tiles',
+      c.copyWith(split: !c.split),
+    ),
+    item(
+      c.sd,
+      'SD stream',
+      'Much less CPU. Turn off for HD',
+      c.copyWith(sd: !c.sd),
+    ),
+    item(
+      c.udp,
+      'Compatibility connection (UDP)',
+      'Turn on if the picture never loads',
+      c.copyWith(udp: !c.udp),
+    ),
+    item(
+      c.softwareDecode,
+      'Software decoding',
+      'Turn on if video looks black or blocky',
+      c.copyWith(softwareDecode: !c.softwareDecode),
+    ),
+  ];
+}
+
+Widget _optionsMenu(CamSession s, void Function(Camera) onChange) =>
+    PopupMenuButton<void>(
+      icon: const Icon(Icons.tune),
+      tooltip: 'Camera options',
+      itemBuilder: (_) => _cameraOptions(s.cam, onChange),
+    );
+
+class _VideoOptions extends StatelessWidget {
+  const _VideoOptions(this.s, this.onChange, {required this.child});
+
+  final CamSession s;
+  final void Function(Camera) onChange;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    void open(Offset globalPosition) {
+      final overlay =
+          Navigator.of(context).overlay!.context.findRenderObject()
+              as RenderBox;
+      final point = overlay.globalToLocal(globalPosition);
+      showMenu<void>(
+        context: context,
+        position: RelativeRect.fromSize(point & Size.zero, overlay.size),
+        items: _cameraOptions(s.cam, onChange),
+      );
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onSecondaryTapUp: (details) => open(details.globalPosition),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        supportedDevices: const {ui.PointerDeviceKind.touch},
+        onLongPressStart: (details) => open(details.globalPosition),
+        child: child,
       ),
-      item(
-        c.split,
-        'Two lenses',
-        'Show a stacked two-lens picture as two tiles',
-        c.copyWith(split: !c.split),
-      ),
-      item(
-        c.sd,
-        'SD stream',
-        'Much less CPU. Turn off for HD',
-        c.copyWith(sd: !c.sd),
-      ),
-      item(
-        c.udp,
-        'Compatibility connection (UDP)',
-        'Turn on if the picture never loads',
-        c.copyWith(udp: !c.udp),
-      ),
-    ],
-  );
+    );
+  }
 }
 
 /// Last camera alert on the tile; tap to dismiss (it also fades after a minute).
@@ -581,7 +629,11 @@ class _Cell extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (part == null) _view(s) else _lens(s, part!),
+            _VideoOptions(
+              s,
+              onChange,
+              child: part == null ? _view(s) : _lens(s, part!),
+            ),
             _Loading(s),
             Positioned(top: 6, left: 6, child: _QualityBadge(s)),
             Positioned(top: 6, right: 6, child: _AlertBadge(s.events.alert)),
@@ -733,20 +785,25 @@ class _FullPageState extends State<_FullPage> {
       ('Name', cam.name),
       ('IP', cam.host),
       ('RTSP URL', url),
-      ('Transport', cam.udp ? 'UDP' : 'TCP'),
       ('Grid stream', cam.sd ? 'SD' : 'HD'),
       ('Camera-specific SD address', cam.xm ? 'yes' : 'no'),
     ];
-    final live = widget.s.streamInfo(), onvif = onvifInfo(cam);
-    // Once, not in the builder: a new Future per rebuild resets the dialog.
-    final both = (live, onvif).wait;
+    final session = widget.s;
+    final onvif = onvifInfo(cam);
+    Stream<List<(String, String)>> liveInfo() async* {
+      yield await session.streamInfo();
+      yield* Stream<void>.periodic(const Duration(seconds: 1))
+          .asyncMap((_) => session.streamInfo());
+    }
+
+    final live = liveInfo();
     showDialog<void>(
       context: context,
-      builder: (_) => FutureBuilder<(List<(String, String)>, OnvifInfo)>(
-        future: both,
+      builder: (_) => FutureBuilder<OnvifInfo>(
+        future: onvif,
         builder: (ctx, snap) {
           final data = snap.data;
-          final rest = [...?data?.$1, ...?data?.$2.rows];
+          final rest = data?.rows ?? [];
           Widget table(List<(String, String)> rows) => Table(
             columnWidths: const {0: IntrinsicColumnWidth()},
             children: [
@@ -777,6 +834,11 @@ class _FullPageState extends State<_FullPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     table(fixed),
+                    const Divider(height: 24),
+                    StreamBuilder<List<(String, String)>>(
+                      stream: live,
+                      builder: (_, snapshot) => table(snapshot.data ?? []),
+                    ),
                     // What the camera itself reports, apart from the app's settings.
                     if (rest.isNotEmpty) ...[
                       const Divider(height: 24),
@@ -797,8 +859,8 @@ class _FullPageState extends State<_FullPage> {
                 onPressed: data == null
                     ? null
                     : () => _export(cam, [
-                        ...data.$2.streams,
-                        if (data.$2.streams.isEmpty)
+                        ...data.streams,
+                        if (data.streams.isEmpty)
                           for (final (n, sd) in [('HD', false), ('SD', true)])
                             (n, cam.copyWith(sd: sd).url()),
                       ]),
@@ -940,11 +1002,15 @@ class _FullPageState extends State<_FullPage> {
           Center(
             child: AspectRatio(
               aspectRatio: 16 / 9,
-              child: _lens(widget.s, widget.part!),
+              child: _VideoOptions(
+                widget.s,
+                _setCam,
+                child: _lens(widget.s, widget.part!),
+              ),
             ),
           )
         else
-          _view(widget.s),
+          _VideoOptions(widget.s, _setCam, child: _view(widget.s)),
         _Loading(widget.s),
         Positioned(top: 8, left: 8, child: _QualityBadge(widget.s)),
         // Split cameras: only the moving lens (if known) gets arrows when

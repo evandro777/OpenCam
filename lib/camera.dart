@@ -5,6 +5,7 @@ class Camera {
     required this.user,
     required this.pass,
     this.udp = false,
+    this.softwareDecode = false,
     this.split = false,
     this.keyframes = false,
     this.sd = true,
@@ -17,6 +18,7 @@ class Camera {
 
   /// RTSP transport. CAM2 (Yoosee) only answers over UDP; mpv defaults to TCP.
   final bool udp;
+  final bool softwareDecode;
 
   /// Stacked two-lens picture (CAM1): show as two cells.
   final bool split;
@@ -45,6 +47,7 @@ class Camera {
 
   Camera copyWith({
     bool? udp,
+    bool? softwareDecode,
     bool? split,
     bool? keyframes,
     bool? sd,
@@ -57,6 +60,7 @@ class Camera {
     user: user,
     pass: pass,
     udp: udp ?? this.udp,
+    softwareDecode: softwareDecode ?? this.softwareDecode,
     split: split ?? this.split,
     keyframes: keyframes ?? this.keyframes,
     sd: sd ?? this.sd,
@@ -88,6 +92,7 @@ class Camera {
     'user': user,
     'pass': pass,
     'udp': udp,
+    'softwareDecode': softwareDecode,
     'split': split,
     'keyframes': keyframes,
     'sd': sd,
@@ -102,6 +107,8 @@ class Camera {
     user: j['user'] as String,
     pass: j['pass'] as String,
     udp: j['udp'] as bool? ?? false,
+    softwareDecode:
+        j['softwareDecode'] as bool? ?? (j['decoder'] == 'software'),
     split: j['split'] as bool? ?? false,
     keyframes: j['keyframes'] as bool? ?? false,
     sd: j['sd'] as bool? ?? true,

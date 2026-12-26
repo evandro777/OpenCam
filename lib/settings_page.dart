@@ -268,6 +268,7 @@ class _SettingsPageState extends State<SettingsPage> {
         pass: pass.text,
         // Toggled on the grid tiles, so an edit keeps them.
         udp: old?.udp ?? false,
+        softwareDecode: old?.softwareDecode ?? false,
         split: old?.split ?? false,
         keyframes: old?.keyframes ?? false,
         sd: old?.sd ?? true,
