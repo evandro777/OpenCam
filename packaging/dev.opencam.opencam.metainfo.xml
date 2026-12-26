@@ -15,6 +15,17 @@
     <launchable type="desktop-id">dev.opencam.opencam.desktop</launchable>
     <content_rating type="oars-1.1"/>
     <releases>
+        <release version="1.2.0" date="2026-12-28">
+            <description>
+                <ul>
+                    <li>Update the interface to use the standalone Material UI package.</li>
+                    <li>Show cameras as soon as they are discovered during a network scan.</li>
+                    <li>Open camera options from the grid or fullscreen with a right-click or long press.</li>
+                    <li>Improve live video recovery and correct the SD/HD badge on some cameras.</li>
+                    <li>Use Escape to go back or dismiss dialogs.</li>
+                </ul>
+            </description>
+        </release>
         <release version="1.1.0" date="2026-12-24">
             <description>
                 <p>Update the Android build tooling and CI release signing.</p>

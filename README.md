@@ -2,16 +2,17 @@
 
 Flutter viewer for LAN IP cameras (Linux desktop + Android). It plays the cameras' RTSP streams directly with `media_kit` (libmpv/ffmpeg), so H.265 works and no PC or cloud is needed. It replaces the Yoosee and iCSee vendor apps.
 
-Status: grid viewer works in code but is still being tested on devices. PTZ works on all four cameras; packaging/CI and remote access are not done yet (see `docs/plan.md`).
+Download the Linux AppImage or Flatpak bundle, or the Android APK, from the [latest GitHub release](https://github.com/evandro777/OpenCam/releases/latest).
 
 ## Using the app
 
 1. Open **Settings** (gear icon) and tap **+** for each camera:
+   - Select a camera as soon as it appears in the network scan, or enter its details manually.
    - **Name**, **Host / IP**, **User**, **Password**.
    - **RTSP over UDP**: turn on for Yoosee cameras (CAM2). mpv defaults to TCP and those cameras only answer on UDP.
    - **Split stacked picture**: turn on for two-lens cameras (CAM1). It shows the top and bottom lens as two cells from one stream.
 2. The app opens with every camera stopped: each tile shows a snapshot taken at startup (a few seconds; slow cameras may keep a blank tile) and a play icon. Tap the picture of a stopped tile to open that camera alone (it plays only while open, then goes back to its snapshot); the small play button on the tile plays it in the grid, and the one at the top starts them all (it turns into stop-all). Tap a playing tile for fullscreen.
-   Back on the grid, tap a cell for fullscreen. It keeps the same stream and connection as the tile (no reconnect) and has the same option buttons; tap **SD** there to switch to HD.
+   Fullscreen keeps the same stream and connection as the tile. Open **Camera options** with the sliders icon, a right-click, or a long press on the video. Turn off **SD stream** to switch to HD. On desktop, press **Escape** to go back or dismiss a dialog.
 3. The speaker icon mutes or unmutes a camera (muted by default).
 4. In fullscreen, cameras with ONVIF PTZ show arrows on the right: hold to move, release to stop. Under the arrows:
    - **⇄ Invert left/right**: turn on if the camera pans the wrong way (the cameras don't report it).
@@ -23,7 +24,7 @@ Status: grid viewer works in code but is still being tested on devices. PTZ work
 
 Notes:
 
-- iCSee / Xiongmai cameras ignore the `/onvifN` path and always send the full-size stream. The **SD** icon (on by default, same for every camera, on the tile and in fullscreen) plays the low-res stream; turn it off for HD. For iCSee cameras the app uses their real low-res stream (`stream=1`, e.g. 640x720 / 800x448 instead of 2304 wide, far less CPU); other brands use `/onvif2`, and the app detects which one works. The **SD/HD** badge at the top shows the size of the picture you get.
+- **SD stream** is on by default and reduces CPU use. OpenCam requests `stream=1` on iCSee / Xiongmai cameras, which ignore the `/onvifN` path, and tries `/onvif2` on other cameras. The **SD/HD** badge shows the resolution of the stream you receive.
 - URLs are built as `rtsp://USER:PASS@HOST:554/onvif2` (SD) and `/onvif1` (HD). Special characters in the password are encoded for you.
 - The camera list, including passwords, is stored with `flutter_secure_storage` (system keyring), never in source or plain files.
 - A stalled or dead stream is reopened automatically with backoff. Streams stop while the app is in the background.
@@ -31,7 +32,7 @@ Notes:
 
 ## Requirements
 
-- Flutter stable (tested with 3.47), Dart SDK from the same install. Put its `bin` on your PATH, e.g. in `~/.zshrc`: `export PATH="$HOME/development/flutter/bin:$PATH"`, then check with `flutter doctor`.
+- Flutter stable (tested with 3.50.4), Dart SDK from the same install. Put its `bin` on your PATH, e.g. in `~/.zshrc`: `export PATH="$HOME/development/flutter/bin:$PATH"`, then check with `flutter doctor`.
 - Linux: the usual Flutter Linux toolchain plus the libraries `flutter_secure_storage` needs (a keyring such as GNOME Keyring must be running):
 
     ```sh
@@ -59,13 +60,13 @@ On Android `media_kit_libs_video` bundles libmpv; on Linux it does not, so a pla
 
 ### Releases (GitHub Actions)
 
-`ci.yml` runs format, analyze, test, a Linux build and packaging-metadata validation on every push/PR. `appimage.yml`, `flatpak.yml` and `android.yml` build on every push/PR too, and on a tag `vX.Y.Z` attach to the GitHub release (see [RELEASING.md](RELEASING.md)); `virustotal.yml` scans them:
+`ci.yml` checks formatting, runs analysis and tests, builds Linux, and validates packaging metadata on pushes to `master` and on pull requests. The packaging workflows also build on release tags (`vX.Y.Z`) and attach these files to the GitHub release. See [RELEASING.md](RELEASING.md) for the release process.
 
 - `OpenCam-<version>-x86_64.AppImage` (`packaging/build-appimage.sh`; needs GTK3 and libsecret on the host)
 - `OpenCam-<version>-x86_64.flatpak` (`packaging/dev.opencam.opencam.yml`; builds mpv/ffmpeg from source)
 - `OpenCam-<version>.apk`
 
-Not verified yet: the AppImage and Flatpak have not been built locally, and the APK is signed with the debug key.
+Tagged Android releases require the release signing key. Branch and pull request builds can use debug signing.
 
 ## Check
 
