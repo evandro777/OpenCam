@@ -44,7 +44,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final user = TextEditingController(text: old?.user);
     final pass = TextEditingController(text: old?.pass);
     // Adding: look for cameras as soon as the dialog opens; typing stays free.
-    Future<List<Found>>? scan = old == null ? scanCameras() : null;
+    Stream<List<Found>>? scan = old == null ? scanCameras() : null;
     // Save checks the login first; force = the check could not tell, so a
     // second tap saves anyway.
     var checking = false, force = false;
@@ -88,8 +88,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     style: TextStyle(color: Theme.of(ctx).colorScheme.error),
                   ),
                 if (scan != null)
-                  FutureBuilder<List<Found>>(
-                    future: scan,
+                  StreamBuilder<List<Found>>(
+                    key: ObjectKey(scan),
+                    stream: scan,
                     builder: (_, snap) {
                       final known = {for (final c in _cams) c.host};
                       final found = [
@@ -98,7 +99,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       ];
                       final busy = snap.connectionState != ConnectionState.done;
                       final status = busy
-                          ? 'Searching the network for cameras…'
+                          ? (found.isEmpty
+                                ? 'Searching the network for cameras…'
+                                : '${found.length} found · Still searching…')
                           : snap.hasError
                           ? 'Scan failed'
                           : found.isEmpty
@@ -123,7 +126,6 @@ class _SettingsPageState extends State<SettingsPage> {
                                 IconButton(
                                   tooltip: 'Scan again',
                                   icon: const Icon(Icons.refresh),
-                                  // Block body: setState rejects a callback that returns a Future.
                                   onPressed: () => setD(() {
                                     scan = scanCameras();
                                   }),
@@ -141,7 +143,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                   f.ip,
                                   if (f.name != null) ?f.hardware,
                                   if (f.firmware != null) 'fw ${f.firmware}',
-                                  if (!f.rtsp) 'no RTSP on 554',
+                                  if (!busy && !f.rtsp) 'no RTSP on 554',
                                 ].join(' · '),
                               ),
                               selected: host.text == f.ip,

@@ -17,7 +17,23 @@ class Found {
 /// and model) merged with a TCP probe of the RTSP port (finds the non-ONVIF
 /// ones). shortcut: /24 only and port 554 only (the app always uses 554),
 /// upgrade for other subnets or ports.
-Future<List<Found>> scanCameras() async {
+Stream<List<Found>> scanCameras() {
+  final results = StreamController<List<Found>>();
+  results.onListen = () async {
+    try {
+      await _scanCameras((found) {
+        if (results.hasListener) results.add(found);
+      });
+    } catch (error, stack) {
+      if (results.hasListener) results.addError(error, stack);
+    } finally {
+      await results.close();
+    }
+  };
+  return results.stream;
+}
+
+Future<void> _scanCameras(void Function(List<Found>) publish) async {
   final addrs = [
     for (final n in await NetworkInterface.list(
       type: InternetAddressType.IPv4,
@@ -27,9 +43,28 @@ Future<List<Found>> scanCameras() async {
         for (final a in n.addresses) a.address,
   ];
   final byIp = <String, Found>{};
-  Found at(String ip) => byIp.putIfAbsent(ip, () => Found(ip));
+  void report(Found match) {
+    final previous = byIp[match.ip];
+    final updated = Found(
+      match.ip,
+      name: previous?.name ?? match.name,
+      hardware: previous?.hardware ?? match.hardware,
+      rtsp: (previous?.rtsp ?? false) || match.rtsp,
+    )..firmware = previous?.firmware ?? match.firmware;
+    if (previous != null &&
+        previous.name == updated.name &&
+        previous.hardware == updated.hardware &&
+        previous.firmware == updated.firmware &&
+        previous.rtsp == updated.rtsp) {
+      return;
+    }
+    byIp[match.ip] = updated;
+    publish(byIp.values.toList());
+  }
 
-  final onvif = [for (final a in addrs) _discoverOnvif(a)];
+  final onvif = Future.wait([
+    for (final address in addrs) _discoverOnvif(address, report),
+  ]);
   final prefixes = {for (final a in addrs) a.substring(0, a.lastIndexOf('.'))};
   // Two sweeps: a connect to a host whose ARP entry or Wi-Fi radio is asleep
   // can time out the first time, so the second sweep retries the misses.
@@ -43,18 +78,15 @@ Future<List<Found>> scanCameras() async {
     // failed connect would read as "closed".
     for (var i = 0; i < todo.length; i += 64) {
       final batch = todo.skip(i).take(64);
-      for (final ip in await Future.wait([for (final a in batch) _probe(a)])) {
-        if (ip != null) at(ip).rtsp = true;
-      }
+      await Future.wait([
+        for (final address in batch)
+          _probe(address).then((ip) {
+            if (ip != null) report(Found(ip, rtsp: true));
+          }),
+      ]);
     }
   }
-  for (final list in await Future.wait(onvif)) {
-    for (final m in list) {
-      final f = at(m.ip);
-      f.name ??= m.name;
-      f.hardware ??= m.hardware;
-    }
-  }
+  await onvif;
   // Cameras that ignore WS-Discovery (Xiongmai, Yoosee) still answer an
   // unauthenticated ONVIF GetDeviceInformation on their own port.
   await Future.wait([
@@ -62,11 +94,12 @@ Future<List<Found>> scanCameras() async {
       if (f.rtsp && f.hardware == null)
         _deviceInfo(f.ip).then((x) {
           if (x == null) return;
-          f.hardware = infoTag(x, 'Model');
-          f.firmware = infoTag(x, 'FirmwareVersion');
+          report(
+            Found(f.ip, hardware: infoTag(x, 'Model'))
+              ..firmware = infoTag(x, 'FirmwareVersion'),
+          );
         }),
   ]);
-  return byIp.values.toList()..sort((a, b) => _num(a.ip).compareTo(_num(b.ip)));
 }
 
 /// False for cellular, VPN, container and virtual networks: a camera is not
@@ -76,8 +109,6 @@ bool isLanInterface(String name) => !RegExp(
   r'^(v4-|rmnet|ccmni|pdp|docker|br-|veth|virbr|vbox|vmnet|tun|tap|wg|ppp|tailscale|zt)',
   caseSensitive: false,
 ).hasMatch(name);
-
-int _num(String ip) => ip.split('.').fold(0, (n, p) => n * 256 + int.parse(p));
 
 Future<String?> _probe(String ip) async {
   try {
@@ -106,8 +137,7 @@ const _probeXml =
     '</d:Probe></e:Body></e:Envelope>';
 
 /// Multicast probe sent from one local address; replies come back unicast.
-Future<List<Found>> _discoverOnvif(String local) async {
-  final out = <Found>[];
+Future<void> _discoverOnvif(String local, void Function(Found) report) async {
   RawDatagramSocket? sock;
   try {
     sock = await RawDatagramSocket.bind(local, 0);
@@ -116,7 +146,7 @@ Future<List<Found>> _discoverOnvif(String local) async {
       final m = d == null
           ? null
           : parseProbeMatch(utf8.decode(d.data, allowMalformed: true));
-      if (m != null) out.add(m);
+      if (m != null) report(m);
     });
     sock.send(utf8.encode(_probeXml), InternetAddress('239.255.255.250'), 3702);
     await Future<void>.delayed(const Duration(seconds: 2));
@@ -125,7 +155,6 @@ Future<List<Found>> _discoverOnvif(String local) async {
   } finally {
     sock?.close();
   }
-  return out;
 }
 
 /// GetDeviceInformation reply of [ip]: first of the usual ONVIF ports that answers.
