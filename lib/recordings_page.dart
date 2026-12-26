@@ -395,35 +395,33 @@ class _RecordingsPageState extends State<RecordingsPage> {
   /// reopens the same Video in another route) keeps the slider and the speed.
   /// Pinned with Positioned: under Align the Material filled the whole video
   /// and the bar sat in the middle.
-  /// Click = pause/play, double click = fullscreen on/off, Esc = leave
-  /// fullscreen (the focus sits here from the start, also in the fullscreen
-  /// route).
-  Widget _controls(VideoState state) => CallbackShortcuts(
-    bindings: {
-      const SingleActivator(LogicalKeyboardKey.escape): () {
-        if (state.isFullscreen()) state.exitFullscreen();
-      },
-    },
-    child: Focus(
-      autofocus: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: _player.playOrPause,
-        onDoubleTap: state.toggleFullscreen,
-        child: Stack(
-          children: [
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              // Fullscreen is another route but inherits the (dark) app theme.
-              child: Material(color: Colors.black54, child: _bar(state)),
-            ),
-          ],
-        ),
+  /// Click = pause/play, double click = fullscreen on/off.
+  Widget _controls(VideoState state) {
+    final controls = GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _player.playOrPause,
+      onDoubleTap: state.toggleFullscreen,
+      child: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            // Fullscreen is another route but inherits the (dark) app theme.
+            child: Material(color: Colors.black54, child: _bar(state)),
+          ),
+        ],
       ),
-    ),
-  );
+    );
+    if (!state.isFullscreen()) return controls;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            state.exitFullscreen,
+      },
+      child: Focus(autofocus: true, child: controls),
+    );
+  }
 
   Widget _bar(VideoState state) => Row(
     children: [

@@ -13,6 +13,7 @@ import 'camera.dart';
 import 'events.dart';
 import 'notify.dart';
 import 'onvif.dart';
+import 'page_route.dart';
 import 'ptz.dart';
 import 'recordings_page.dart';
 import 'session.dart';
@@ -79,7 +80,7 @@ class _GridPageState extends State<GridPage> with WidgetsBindingObserver {
     s.pause();
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => RecordingsPage(s.cam, at: a.at)),
+      openCamPageRoute(builder: (_) => RecordingsPage(s.cam, at: a.at)),
     );
     s.resume();
   }
@@ -167,7 +168,7 @@ class _GridPageState extends State<GridPage> with WidgetsBindingObserver {
     // Same stream and connection as the tile: no reconnect, same quality.
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      openCamPageRoute(
         builder: (_) => _FullPage(s, part, (c) => _toggle(s, c)),
       ),
     );
@@ -205,7 +206,7 @@ class _GridPageState extends State<GridPage> with WidgetsBindingObserver {
     _autoChanged = false;
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      openCamPageRoute(
         builder: (_) => SettingsPage(
           problems: {for (final s in _sessions) s.cam.host: ?s.problem.value},
         ),
@@ -268,7 +269,7 @@ class _GridPageState extends State<GridPage> with WidgetsBindingObserver {
             tooltip: 'Alerts',
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => AlertsPage(onOpen: _openAlert)),
+              openCamPageRoute(builder: (_) => AlertsPage(onOpen: _openAlert)),
             ),
           ),
           IconButton(
@@ -773,7 +774,7 @@ class _FullPageState extends State<_FullPage> {
     widget.s.pause();
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => RecordingsPage(widget.s.cam)),
+      openCamPageRoute(builder: (_) => RecordingsPage(widget.s.cam)),
     );
     widget.s.resume();
   }
